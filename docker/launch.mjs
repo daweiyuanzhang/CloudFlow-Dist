@@ -4,10 +4,13 @@
  *
  * 用 miniflare(workerd) 直接加载 dist/worker.js —— 与 Cloudflare 线上完全同一份产物：
  *   - D1 / R2 / KV 持久化到 /data（容器卷），重启不丢数据；
- *   - 每 5 分钟向 Miniflare 保留路由发一次调度心跳，触发产物自带的 scheduled 入口，
- *     与 Cloudflare Cron Triggers 的每 5 分钟心跳行为一致；
+ *   - 调度触发（坑 #47）：每 5 分钟向 Miniflare 保留路由发一次调度心跳，
+ *     触发产物自带的 scheduled 入口，与 Cloudflare Cron Triggers 的每 5 分钟心跳行为一致；
  *     （对应 wrangler.toml 的 crons：斜杠 5 星号，即每 5 分钟）
  *     是否真正执行扫描仍由设置页的 cron 表达式决定。
+ *   - ⚠️ 心跳端点必须开 unsafeTriggerHandlers 才会被挂载（workerd 本地不跑墙钟 cron 调度，
+ *     cronTriggers 无效），否则心跳落到 SPA 兜底 404、scheduled 一次都不执行
+ *     （自动扫描/自动清理全灭）。
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,6 +44,12 @@ const mf = new Miniflare({
   // 与 wrangler.toml [vars] 对应的接口地址变量（缺了会让 115 / TMDB 调用崩掉）；
   // wrangler 叫 [vars]，Miniflare 里以普通 bindings 传入
   bindings: VARS,
+  // 调度触发（坑 #47）：workerd 本地**不跑墙钟 cron 调度**（cronTriggers 只是配置映射，
+  // miniflare 4.20260730.0 实测不触发），Docker 里触发 scheduled 的唯一可靠路径 =
+  // 下面的调度心跳，而它必须开 unsafeTriggerHandlers 才会被挂载 —— 缺了它，
+  // 心跳打过去只会落到 SPA 兜底 404，scheduled 入口一次都不会执行
+  // （自动扫描/自动清理全灭）。
+  unsafeTriggerHandlers: true,
   // 绑定与 wrangler.toml 一一对应（DB / IMAGES / CACHE），持久化统一放 PERSIST
   d1Databases: { DB: 'cloudflow-d1' },
   d1Persist: PERSIST,
@@ -71,13 +80,20 @@ await mf.ready;
 console.log(`[cloudflow] 已启动：http://0.0.0.0:${PORT}（数据目录 ${PERSIST}）`);
 
 // ---- 调度心跳：打 Miniflare 保留路由，触发 Worker 的 scheduled 入口 ----
+// ?format=json 时返回 { outcome } —— 把 outcome 打进日志，「调度有没有真跑」一眼可见
+// （坑 #47 教训：以前静默 404，自动任务全灭却查不到任何痕迹）
 let ticking = false;
 async function tick() {
   if (ticking) return;
   ticking = true;
   try {
-    const res = await fetch(`http://127.0.0.1:${PORT}${CorePaths.SCHEDULED}`);
-    if (!res.ok) console.error(`[cloudflow] 调度心跳返回 ${res.status}`);
+    const res = await fetch(`http://127.0.0.1:${PORT}${CorePaths.SCHEDULED}?format=json`);
+    const body = await res.json().catch(() => null);
+    if (!res.ok || body?.outcome !== 'ok') {
+      console.error(`[cloudflow] 调度心跳失败：HTTP ${res.status} outcome=${body?.outcome ?? '未知'}（scheduled 未执行）`);
+    } else {
+      console.log('[cloudflow] 调度心跳 ok（scheduled 已执行）');
+    }
   } catch (e) {
     console.error('[cloudflow] 调度心跳失败：', e?.message ?? e);
   } finally {

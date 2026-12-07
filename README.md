@@ -170,6 +170,7 @@ CloudFlow 本身不产生视频流量：不转码、不下载视频文件。
 | 115 登录失效 / 连不上    | Cookie 失效（提示「登录凭证已失效」）→ 点「更换 Cookie」（已断开状态显示「重新连接」）粘贴新 Cookie 原地恢复，数据全部保留。网页版 Cookie 较易过期，失效后重新粘贴即可；长期 Cookie 获取方法见「帮助」页 |
 | 添加 115 报「令牌无效或已过期：Cannot read properties of undefined (reading 'replace')」 | 是旧版 Docker 镜像缺接口地址变量 —— `docker compose pull && docker compose up -d` 更新到最新镜像即可 |
 | 添加 115 报「internal error; reference = …」（日志伴 `TLS peer's certificate is not trusted`） | 是旧版 Docker 镜像缺 CA 根证书（workerd 的 TLS 校验走系统证书库）—— `docker compose pull && docker compose up -d` 更新到最新镜像；如仍出现再查服务器 DNS / 网络 |
+| 定时扫描 / 自动清理不生效（只有手动按钮有反应） | 先看部署日志：Docker 用 `docker compose logs` 查「调度心跳」，每 5 分钟应有 `调度心跳 ok`（报 404/失败 = 镜像太旧，`docker compose pull && docker compose up -d` 更新）；Cloudflare 在控制台 Workers → 设置 → 触发器确认有 Cron `*/5 * * * *`。再看设置页扫描 cron 表达式是否命中（**按 UTC 时间解释**）。修复后超保留天数的刮削留痕会自动清理 |
 | 刮削结果不对（绑错条目） | 详情页点「手动刮削」，搜索正确的电影 / 剧集重新匹配（已锁定字段不覆盖，文件绑定不变）；**类型刮错（剧集刮成电影）也能改**：弹窗里把「匹配为」切到剧集即可跨界改绑（自动重建季集并对齐集号）；**同一库里绑重的条目**（两件是同一部）选中已有条目时可一键「并入」——文件搬进已有条目、删除当前条目 |
 | 想在多个媒体库放同一部片   | 支持：每个媒体库是独立条目（同一媒体库内才不允许重复绑定同一 TMDB）                                                                              |
 | 刮削速度慢               | 设置页「刮削 → 限流模式」：部署在 Cloudflare 建议保持开启（防风控/操作预算打爆）；**Docker 自部署可关闭**，解除分片限流并多路并行，速度可提升数倍      |
@@ -183,5 +184,6 @@ CloudFlow 本身不产生视频流量：不转码、不下载视频文件。
 | 某播放器播不了 / 播到一半报错 | 设置页「播放器兼容」把该播放器名（或 UA 关键词）加进**「保持 302 端点的客户端」**再试——播放地址变成稳定句柄，直链失效能自动换新链续播；仍不行看服务端日志的 `播放被拒 / 播放失败` 分界行（带 UA/客户端/设备）定位原因 |
 | 更新时报「自动导出不可用」 | Cookie 登录会自动导出目录树；若仍提示不可用（115 接口变动，浏览/播放不受影响）—— 在 115 客户端对目标文件夹**手动「生成文件目录树」**（输出 txt 落在网盘根）后再点「立即更新」，程序自动导入 |
 | Actions 部署失败，提示 wrangler.toml 资源 id 未就绪 | D1 / KV 还没创建或 id 没填 —— 按「一、部署」第 2–3 步在 Cloudflare 控制台手动创建资源，把 id 填进 `wrangler.toml` 后重新运行    |
+| 本地跑 `pnpm build` / `pnpm dev` 报 `The detected framework ("Hono") cannot be automatically configured.` | 与 Hono 无关：项目根缺 `wrangler.toml`（新版 wrangler 会误走框架自动配置）—— `cp wrangler.toml.default wrangler.toml` 后重试 |
 | 部署时报 403 / 权限不足  | 检查 API Token 是否包含 D1 / KV / R2 的 Edit 权限                                                                                               |
 | 页面打不开 / 一直转圈    | 看 Actions 日志是否有 `wrangler deploy` 失败；再到 Workers & Pages → 你的 Worker → Logs 查看实时日志                                            |
